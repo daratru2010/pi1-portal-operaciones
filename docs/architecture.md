@@ -1,25 +1,46 @@
-# Arquitectura
+# Arquitectura técnica
 
-El navegador de Windows llega a los puertos de loopback de Debian mediante un túnel SSH. Los enlaces del portal abren las interfaces directamente en el navegador. Dentro de la red de Compose, el nombre de servicio resuelve por DNS. Por eso el monitor consulta el puerto 80 de portal.
+El proyecto se ejecuta en Debian con Docker Compose. Nginx Proxy Manager (NPM) recibe las solicitudes HTTPS y las distribuye mediante la red Docker compartida. Los usuarios acceden desde cualquier navegador, sin túnel SSH. El panel administrativo de NPM permanece en loopback.
+
+## Diagrama de arquitectura
 
 ```mermaid
 flowchart TD
-    PC["Navegador en Windows"] --> SSH["Túnel SSH a sauron"]
-    SSH --> N["18100 · Nginx"]
-    SSH --> K["18101 · Uptime Kuma"]
-    SSH --> B["18102 · BookStack"]
-    SSH --> W["18103 · Wiki.js"]
-    K -->|HTTP| N
-    B --> M["MariaDB · 3306"]
-    W --> P["PostgreSQL · 5432"]
+    C["Navegador HTTPS"] --> N["Nginx Proxy Manager"]
+    subgraph proxy["Red Docker proxy"]
+        N --> P["Portal · Nginx:80"]
+        N --> K["Uptime Kuma:3001"]
+        N --> B["BookStack:80"]
+        N --> W["Wiki.js:3000"]
+    end
+    subgraph datos["Red del proyecto Compose"]
+        B --> M[("MariaDB")]
+        W --> D[("PostgreSQL")]
+        K --> V[("Volumen Kuma")]
+    end
+    K -. comprobaciones HTTP .-> P
+    K -. comprobaciones HTTPS .-> N
 ```
 
-| Componente | Dato persistente | Ubicación |
+## Enrutamiento
+
+| Servicio | URL del proyecto | Destino de NPM |
 |---|---|---|
-| Nginx | HTML versionado | Carpeta portal montada en lectura |
+| Portal | https://pi1.brokenpc.es/ | pi1-portal:80 |
+| Monitorización | https://monitor.pi1.brokenpc.es/ | pi1-kuma:3001 |
+| Documentación | https://docs.pi1.brokenpc.es/ | pi1-bookstack:80 |
+| Wiki | https://wiki.pi1.brokenpc.es/ | pi1-wikijs:3000 |
+
+NPM termina TLS y reenvía las peticiones HTTP internamente. BookStack tiene configurada su URL pública HTTPS. Los cuatro servicios disponen de puertos de diagnóstico ligados a loopback; las bases de datos no tienen puertos publicados.
+
+## Persistencia y relaciones
+
+| Componente | Dato persistente | Almacenamiento |
+|---|---|---|
+| Portal | HTML | Directorio montado en lectura |
 | Kuma | Monitores e histórico | Volumen kuma |
 | BookStack | Libros, páginas y usuarios | Volumen mariadb |
-| BookStack | Configuración y ficheros subidos | Volumen bookstack |
+| BookStack | Configuración y archivos | Volumen bookstack |
 | Wiki.js | Páginas, revisiones y configuración | Volumen postgres |
 
-Compose añade el prefijo del proyecto a redes y volúmenes. Las bases de datos solo tienen acceso por la red de Compose. La clave APP_KEY y las credenciales se conservan en .env, fuera de Git.
+La autenticación corresponde a cada aplicación. Las cuentas iniciales deben configurarse antes de abrir el acceso público. Las credenciales y APP_KEY se mantienen en el fichero privado .env, fuera de GitHub.

@@ -1,56 +1,57 @@
-# Despliegue en Debian
+# Guía de despliegue en Debian
 
-Necesitas acceso SSH, permisos sudo, Docker Engine con el complemento Compose v2, Bash, OpenSSL, curl, iproute2 y unzip. El VPS necesita acceso saliente a los registros de imágenes. Ejecuta los comandos de servidor desde la carpeta que contiene compose.yaml. Se supone que has copiado el ZIP nuevo a tu directorio personal.
+La guía reconstruye la arquitectura funcional con una portada mínima equivalente. La interfaz personalizada original no se publica como código fuente. Ejecutar en un entorno nuevo; no aplicar sobre otro despliegue sin revisar sus redes, puertos y volúmenes.
 
-```bash
-cd ~
-unzip pi1-portal-operaciones.zip
-cd pi1-portal-operaciones
-bash scripts/inventario.sh
-```
+## 1. Requisitos
 
-Si ya existe una carpeta con ese nombre, extrae el paquete en otro directorio vacío. Revisa memoria disponible, espacio en / y puertos 18100–18103. Si alguno está ocupado antes del primer arranque, detente y ajusta el puerto afectado en compose.yaml, APP_URL si corresponde, enlaces del portal, túnel y comprobaciones. Los contenedores de P12 pertenecen a otro proyecto.
+Debian con Docker Engine y Compose v2 instalados, acceso sudo, Bash, OpenSSL, curl, DNS administrable y dominio propio. Permitir TCP 80/443 hacia el proxy para HTTPS público. Mantener el panel administrativo fuera de Internet.
 
 ```bash
-bash scripts/preparar.sh
-sudo docker compose config --quiet
-sudo docker compose pull
-sudo docker compose up -d
-sudo docker compose ps
-bash scripts/comprobar.sh
+docker --version
+docker compose version
+sudo ss -lntp
+mkdir -p ~/pi1-portal-operaciones/portal
+cd ~/pi1-portal-operaciones
+sudo docker network inspect proxy >/dev/null 2>&1 || sudo docker network create proxy
 ```
 
-Ejecuta preparar.sh con tu usuario habitual. Solicita el nombre de la cuenta técnica de las bases de datos y genera claves independientes. Si ya hay .env lo conserva. La validación silenciosa evita mostrar secretos. En el primer arranque las bases de datos y las migraciones pueden tardar. Si la comprobación falla, revisa el servicio afectado y repítela cuando esté listo.
+## 2. Variables privadas
+
+Generar un fichero nuevo. El siguiente bloque se detiene si ya existe un .env.
 
 ```bash
-sudo docker compose logs --tail=50 bookstack mariadb
-sudo docker compose logs --tail=50 wikijs postgres
+(
+set -eu
+umask 077
+test ! -e .env
+read -rp 'Usuario técnico de bases de datos: ' login
+[[ $login =~ ^[a-z][a-z0-9_]{0,30}$ && $login != root && $login != postgres && $login != mysql && $login != mariadb && $login != pg_* ]]
+printf '%s\n' \
+  "DB_LOGIN=$login" "PI_UID=$(id -u)" "PI_GID=$(id -g)" \
+  "BOOK_PASS=$(openssl rand -hex 32)" \
+  "WIKI_PASS=$(openssl rand -hex 32)" \
+  "ROOT_PASS=$(openssl rand -hex 32)" \
+  "APP_KEY=base64:$(openssl rand -base64 32)" > .env
+chmod 600 .env
+)
 ```
 
-Desde Windows abre otra terminal con el mismo destino SSH que usas normalmente para sauron (sustituye el último argumento si no usas ese alias). Déjala abierta.
+Estructura de referencia; no utilizar los marcadores como contraseñas:
 
-```console
-ssh -N -o ExitOnForwardFailure=yes -L 18100:127.0.0.1:18100 -L 18101:127.0.0.1:18101 -L 18102:127.0.0.1:18102 -L 18103:127.0.0.1:18103 sauron
+```dotenv
+# Sustituir todos los marcadores por valores apropiados antes del despliegue.
+DB_LOGIN=CAMBIAR_DB_LOGIN
+PI_UID=CAMBIAR_PI_UID
+PI_GID=CAMBIAR_PI_GID
+BOOK_PASS=CAMBIAR_BOOK_PASS
+WIKI_PASS=CAMBIAR_WIKI_PASS
+ROOT_PASS=CAMBIAR_ROOT_PASS
+APP_KEY=CAMBIAR_APP_KEY
 ```
 
-Abre http://127.0.0.1:18100. Completa las tres altas desde el navegador siguiendo los manuales. Para pausar el conjunto usa `sudo docker compose stop`; para reanudarlo, `sudo docker compose start`. Conserva los volúmenes y .env. Registra las versiones efectivas con `sudo docker compose images` al hacer la entrega, ya que las etiquetas pueden actualizarse.
+## 3. Docker Compose
 
-## Publicación y reproducción
-
-Crea en tu cuenta de GitHub un repositorio vacío llamado pi1-portal-operaciones. Desde la carpeta del proyecto ejecuta lo siguiente tras sustituir TU_CUENTA por tu nombre de GitHub y configurar tu identidad de Git si es la primera vez. Revisa las capturas antes de incluirlas: pueden contener correos o información del servidor.
-
-```bash
-git init -b main
-git add .gitignore README.md compose.yaml docs portal scripts
-git diff --cached --stat
-git commit -m "Documenta y configura el portal de operaciones PI-1"
-git remote add origin https://github.com/TU_CUENTA/pi1-portal-operaciones.git
-git push -u origin main
-```
-
-Incluye la URL real en la portada del repositorio y en la memoria. Desde otra VM Debian con los requisitos anteriores, clona el repositorio y repite desde el inventario con un .env nuevo. Registra si las cuatro interfaces responden, si el monitor cambia de estado y cualquier corrección necesaria. GitBook aparece mencionado en el apartado A.1: si se exige su URL, importa la documentación del repositorio y añade la dirección publicada.
-
-## Referencia de configuración: compose.yaml
+Crear compose.yaml con el contenido siguiente, derivado del archivo original. Las etiquetas de las imágenes pueden cambiar con futuras actualizaciones.
 
 ```yaml
 name: pi1-portal-operaciones
@@ -70,7 +71,7 @@ services:
     restart: unless-stopped
     environment:
       MARIADB_DATABASE: bookstack
-      MARIADB_USER: ${DB_LOGIN:?Ejecuta preparar.sh}
+      MARIADB_USER: ${DB_LOGIN:?Genera el fichero .env}
       MARIADB_PASSWORD: ${BOOK_PASS:?}
       MARIADB_ROOT_PASSWORD: ${ROOT_PASS:?}
     volumes: ["mariadb:/var/lib/mysql"]
@@ -130,13 +131,11 @@ volumes:
   mariadb:
   bookstack:
   postgres:
-
 ```
 
-## Referencia de configuración: compose.override.yaml
+Crear compose.override.yaml para conectar las aplicaciones a la red proxy. Sustituir pi1.example.org por un dominio propio.
 
 ```yaml
-# Gestionado por publicar-pi1.sh
 services:
   portal:
     networks:
@@ -154,7 +153,7 @@ services:
       proxy:
         aliases: [pi1-bookstack]
     environment:
-      APP_URL: https://docs.pi1.brokenpc.es
+      APP_URL: https://docs.pi1.example.org
   wikijs:
     networks:
       default: {}
@@ -164,19 +163,88 @@ networks:
   proxy:
     external: true
     name: proxy
-
 ```
 
-## Referencia de configuración: .env.example
+## 4. Portada funcional
 
-```dotenv
-# Sustituir todos los marcadores por valores apropiados antes del despliegue.
-DB_LOGIN=CAMBIAR_DB_LOGIN
-PI_UID=CAMBIAR_PI_UID
-PI_GID=CAMBIAR_PI_GID
-BOOK_PASS=CAMBIAR_BOOK_PASS
-WIKI_PASS=CAMBIAR_WIKI_PASS
-ROOT_PASS=CAMBIAR_ROOT_PASS
-APP_KEY=CAMBIAR_APP_KEY
+Crear portal/index.html con los siguientes enlaces, sustituyendo el dominio de ejemplo en los tres destinos.
 
+```html
+<!doctype html>
+<html lang="es">
+<head><meta charset="utf-8"><title>Portal PI-1</title></head>
+<body>
+<h1>Portal de operaciones PI-1</h1>
+<ul>
+<li><a href="https://monitor.pi1.example.org/">Uptime Kuma</a></li>
+<li><a href="https://docs.pi1.example.org/">BookStack</a></li>
+<li><a href="https://wiki.pi1.example.org/">Wiki.js</a></li>
+</ul>
+</body>
+</html>
 ```
+
+## 5. Arranque
+
+```bash
+sudo docker compose config --quiet
+sudo docker compose pull
+sudo docker compose up -d
+sudo docker compose ps
+sudo docker compose logs --tail=50 bookstack mariadb
+sudo docker compose logs --tail=50 wikijs postgres
+```
+
+No publicar salidas completas de variables de entorno. Si falla el arranque, revisar disponibilidad de puertos, permisos y estado de las bases de datos. Las migraciones iniciales pueden tardar.
+
+## 6. Proxy inverso y HTTPS
+
+Si ya existe NPM conectado a la red proxy, reutilizarlo. Si no existe y los puertos 80/443 están libres, se puede instalar un NPM independiente:
+
+```bash
+sudo docker run -d --name nginx-proxy-manager \
+  --restart unless-stopped --network proxy \
+  -p 80:80 -p 443:443 -p 127.0.0.1:81:81 \
+  -v npm-data:/data -v npm-letsencrypt:/etc/letsencrypt \
+  jc21/nginx-proxy-manager:2.17.1
+```
+
+Administrar NPM a través de un túnel SSH desde el equipo autorizado, sustituyendo ADMIN y SERVIDOR por los datos propios:
+
+```bash
+ssh -N -L 8181:127.0.0.1:81 ADMIN@SERVIDOR
+```
+
+Abrir http://localhost:8181 y completar la configuración administrativa. Cambiar cualquier credencial inicial. Crear registros DNS A (y AAAA únicamente si existe conectividad IPv6 correcta) para los cuatro nombres, apuntando al servidor.
+
+En NPM, crear cuatro Proxy Hosts con esquema HTTP:
+
+| Dominio de ejemplo | Forward Hostname | Forward Port |
+|---|---|---:|
+| pi1.example.org | pi1-portal | 80 |
+| monitor.pi1.example.org | pi1-kuma | 3001 |
+| docs.pi1.example.org | pi1-bookstack | 80 |
+| wiki.pi1.example.org | pi1-wikijs | 3000 |
+
+Activar soporte WebSocket para Kuma y Wiki.js. Solicitar certificados Let's Encrypt y activar Force SSL. Durante la primera configuración, restringir el acceso de las aplicaciones a administradores mediante listas de acceso por IP. No abrir los asistentes iniciales al público. Completar las altas, sustituir credenciales iniciales y verificar permisos de invitados antes de retirar la restricción temporal. El portal puede ser público; las aplicaciones deben mantener autenticación interna.
+
+## 7. Validación
+
+```bash
+sudo docker compose ps
+sudo docker exec nginx-proxy-manager nginx -t
+for puerto in 18100 18101 18102 18103; do
+  curl -sS -o /dev/null -w '%{http_code}\n' "http://127.0.0.1:$puerto/"
+done
+for host in pi1 monitor.pi1 docs.pi1 wiki.pi1; do
+  curl -sS -L --max-redirs 5 --max-time 20 -o /dev/null \
+    -w '%{http_code} %{url_effective} TLS=%{ssl_verify_result}\n' \
+    "https://$host.example.org/"
+done
+```
+
+Sustituir example.org por el dominio propio. Un HTTP 200 no demuestra por sí solo el inicio de sesión; comprobar cada aplicación con una cuenta autorizada. En el despliegue original se comprobó la respuesta directa de los cuatro servicios (200, 302, 302 y 200) y su pertenencia a la red proxy mediante Docker. La prueba de una instalación limpia de esta guía queda pendiente.
+
+## 8. Mantenimiento
+
+Utilizar sudo docker compose stop y sudo docker compose start para pausar y reanudar sin eliminar volúmenes. Conservar copias seguras de los datos persistentes y del .env. No utilizar docker compose down -v sobre datos que deban conservarse. Las copias de seguridad y la restauración deben verificarse aparte.

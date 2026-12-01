@@ -1,15 +1,47 @@
-# Uso del portal y prueba de recuperación
+# Manual de usuario
 
-1. Abre el túnel descrito en la guía de despliegue y entra en http://127.0.0.1:18100. Desde la portada puedes abrir cualquiera de las tres herramientas.
-2. En la primera entrada en Kuma, elige SQLite si aparece el selector de base de datos. Crea tu cuenta con credenciales propias.
-3. Añade un monitor HTTP(s), llámalo «Portal PI-1» y escribe `http://portal/`. Guarda y espera al primer resultado correcto. Toma la captura inicial.
-4. En la carpeta del proyecto, ejecuta el primer comando de abajo. Espera al siguiente sondeo (y a los reintentos configurados). Captura el estado caído con la hora visible. Si el monitor sigue en verde, comprueba su URL y el intervalo.
-5. Ejecuta el segundo comando, comprueba la recuperación en Kuma y recarga la web. Anota en Wiki.js las horas reales, la causa conocida y la intervención.
+## Acceso
+
+Abrir [Portal PI-1](https://pi1.brokenpc.es/) desde un navegador. Las tarjetas llevan a [Uptime Kuma](https://monitor.pi1.brokenpc.es/), [BookStack](https://docs.pi1.brokenpc.es/) y [Wiki.js](https://wiki.pi1.brokenpc.es/). Cada aplicación utiliza su autenticación propia. En una instalación de ejemplo, utilizar los dominios configurados en la guía de despliegue.
+
+## Uptime Kuma
+
+Iniciar sesión como administrador autorizado. En Añadir monitor, seleccionar HTTP(s), introducir una URL HTTPS del portal, configurar el intervalo de 60 segundos y mantener la verificación TLS activada. Guardar y comprobar el estado. Repetir para los servicios públicos. Para distinguir problemas de proxy de problemas internos, añadir monitores TCP de los destinos Docker cuando sea necesario.
+
+## BookStack
+
+Iniciar sesión con una cuenta autorizada. Organizar la documentación en estantes, libros, capítulos y páginas. Crear o editar una página, guardar y comprobar que el contenido persiste. El acceso a las funciones depende del rol asignado.
+
+## Wiki.js
+
+Iniciar sesión con una cuenta autorizada. Crear una página, asignar una ruta y editar el contenido en Markdown. Guardar y comprobar su acceso e historial. Usar permisos de grupos para proteger la documentación privada.
+
+## Resolución de problemas
+
+| Síntoma | Comprobación |
+|---|---|
+| HTTP 401 del proxy o diálogo del navegador | Revisar la lista de acceso de NPM; distinguirla de la autenticación propia de la aplicación. |
+| Redirección a otro dominio | Verificar destinos de NPM y URL pública de BookStack y Wiki.js. |
+| HTTP 502 | Comprobar contenedores, puertos y red proxy. |
+| Error TLS | Revisar DNS y certificado, sin ignorar errores de validación. |
+| Página no disponible tras reinicio | Revisar volúmenes, bases de datos y logs del servicio. |
+
+```bash
+sudo docker compose ps
+sudo docker exec nginx-proxy-manager nginx -t
+curl -sS -I https://pi1.brokenpc.es/
+sudo docker compose logs --tail=50 bookstack wikijs
+```
+
+## Prueba controlada de recuperación
+
+En un entorno de prueba, y solo con autorización del responsable, detener el portal, esperar al sondeo de Kuma y volver a iniciarlo. Registrar las horas reales de caída y recuperación. No realizar esta prueba sobre un servicio público sin planificar la interrupción.
 
 ```bash
 sudo docker compose stop portal
-# Tras observar y capturar la caída:
+# Esperar al siguiente sondeo y registrar la incidencia.
 sudo docker compose start portal
+sudo docker compose ps
 ```
 
-Si el navegador no llega a ninguna herramienta, comprueba el túnel. Si solo falla una, prueba su puerto desde el VPS con scripts/comprobar.sh y consulta sus logs. Un HTTP 200 confirma que se sirve la página; para validar cada wiki guarda y vuelve a abrir una página.
+Las capturas de funcionamiento y la bitácora se entregan por separado. Los resultados de la prueba de caída deben registrarse cuando se ejecute; no se presupone que se haya realizado.
